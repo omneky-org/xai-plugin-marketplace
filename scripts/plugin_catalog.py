@@ -220,7 +220,8 @@ def load_json_file(path: Path, label) -> dict:
     """Load a present JSON config file whose top level must be an object.
 
     Raises PluginExtractionError (never returns None) when the file is too
-    large, unreadable, not UTF-8, not JSON, or not an object.
+    large, unreadable, not UTF-8, not JSON, has duplicate object keys at any
+    depth (compared after unescaping), or is not an object.
     """
     try:
         with open(path, "rb") as f:
@@ -241,7 +242,9 @@ def load_json_file(path: Path, label) -> dict:
             f"{label}: not valid UTF-8 ({e.reason} at byte {e.start})"
         ) from e
     try:
-        data = json.loads(text)
+        data = loads_strict(text)
+    except DuplicateKeyError as e:
+        raise PluginExtractionError(f"{label}: {e}") from e
     except json.JSONDecodeError as e:
         raise PluginExtractionError(
             f"{label}: invalid JSON: {e.msg} at line {e.lineno} column {e.colno}"
@@ -427,16 +430,43 @@ def scan_markdown_dir(
     return items
 
 
-def transport_hint(config: dict) -> str:
+MCP_TRANSPORTS = frozenset({"http", "sse", "stdio"})
+
+
+def transport_hint(config: dict, server: str = "<server>") -> str:
+    """Return the exact transport token a client would use for an MCP server.
+
+    The declared `type` (or `transport`) must be one of MCP_TRANSPORTS,
+    byte for byte. It is never sanitized: "http" plus U+200B, or "http " would
+    otherwise be published as "http" while a client sees a different value.
+    A server with a `command` must declare `stdio` or declare nothing, in
+    which case stdio is inferred; a server with only a `url` and no declared
+    transport is inferred as `http`.
+    """
     if not isinstance(config, dict):
         return ""
-    transport = config.get("type") or config.get("transport")
-    if not transport:
-        if config.get("command"):
-            transport = "stdio"
-        elif config.get("url"):
-            transport = "http"
-    return str(transport) if transport else ""
+    declared = [config[k] for k in ("type", "transport") if k in config]
+    for value in declared:
+        if not isinstance(value, str) or value not in MCP_TRANSPORTS:
+            raise PluginExtractionError(
+                f"mcp server {ascii(server)}: transport {ascii(value)} must be "
+                f"exactly one of {', '.join(sorted(MCP_TRANSPORTS))}"
+            )
+    if len(set(declared)) > 1:
+        raise PluginExtractionError(
+            f"mcp server {ascii(server)}: `type` and `transport` disagree"
+        )
+    transport = declared[0] if declared else None
+    if config.get("command"):
+        if transport not in (None, "stdio"):
+            raise PluginExtractionError(
+                f"mcp server {ascii(server)}: has a `command` but transport is "
+                f"{transport!r}; it must be exactly 'stdio'"
+            )
+        return "stdio"
+    if transport is None and config.get("url"):
+        return "http"
+    return transport or ""
 
 
 def scan_mcp_servers(root: Path, manifest: dict) -> list[dict]:
@@ -458,7 +488,14 @@ def scan_mcp_servers(root: Path, manifest: dict) -> list[dict]:
     if isinstance(declared, dict):
         for name, config in declared.items():
             servers.setdefault(name, config)
-    return [make_item(name, transport_hint(config)) for name, config in servers.items()]
+    items = []
+    for name, config in servers.items():
+        item = {"name": clean_name(name)}
+        transport = transport_hint(config, name)
+        if transport:
+            item["description"] = transport
+        items.append(item)
+    return items
 
 
 DEFAULT_HOOKS_PATH = Path("hooks") / "hooks.json"
