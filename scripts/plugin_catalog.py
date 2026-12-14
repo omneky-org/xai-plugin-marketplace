@@ -21,6 +21,7 @@ never silently omits or substitutes what the client would load.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -32,6 +33,16 @@ MAX_STRING_LEN = 120
 MAX_TEXT_READ_BYTES = 64 * 1024
 MAX_JSON_BYTES = 1 << 20
 FETCH_ATTEMPTS = 3
+DEFAULT_GIT_REMOTE_TIMEOUT = 120
+GIT_REMOTE_TIMEOUT_ENV = "GIT_REMOTE_TIMEOUT_SECONDS"
+GIT_HTTP_LOW_SPEED_LIMIT = 1000
+GIT_HTTP_LOW_SPEED_TIME = 30
+GIT_REMOTE_CONFIG_ARGS = (
+    "-c",
+    f"http.lowSpeedLimit={GIT_HTTP_LOW_SPEED_LIMIT}",
+    "-c",
+    f"http.lowSpeedTime={GIT_HTTP_LOW_SPEED_TIME}",
+)
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
@@ -58,6 +69,40 @@ JOINERS = {"\u200c", "\u200d"}
 
 class PluginExtractionError(RuntimeError):
     """A plugin file is present but cannot be indexed faithfully."""
+
+
+class GitTimeoutError(RuntimeError):
+    """A remote git subprocess exceeded its configured timeout."""
+
+
+def _validate_timeout(value: float, source: str) -> float:
+    if isinstance(value, bool) or not (math.isfinite(value) and value > 0):
+        raise RuntimeError(
+            f"{source} must be a positive finite number of seconds, got {value!r}"
+        )
+    return float(value)
+
+
+def git_remote_timeout() -> float:
+    """Return the per-call timeout (seconds) for remote git subprocesses."""
+    raw = os.environ.get(GIT_REMOTE_TIMEOUT_ENV, "").strip()
+    if not raw:
+        return float(DEFAULT_GIT_REMOTE_TIMEOUT)
+    try:
+        value = float(raw)
+    except ValueError as e:
+        raise RuntimeError(
+            f"{GIT_REMOTE_TIMEOUT_ENV} must be a positive finite number of "
+            f"seconds, got {raw!r}"
+        ) from e
+    return _validate_timeout(value, GIT_REMOTE_TIMEOUT_ENV)
+
+
+def resolve_git_timeout(timeout: float | None = None) -> float:
+    """Resolve an explicit timeout or fall back to git_remote_timeout()."""
+    if timeout is None:
+        return git_remote_timeout()
+    return _validate_timeout(timeout, "timeout")
 
 
 def plugin_name_error(name) -> str | None:
@@ -588,22 +633,60 @@ def extract_plugin(root: Path) -> dict:
     return record
 
 
-def run_git(cmd: list[str], url: str, sha: str) -> None:
-    result = subprocess.run(cmd, capture_output=True, text=True)
+def run_git(
+    cmd: list[str],
+    url: str,
+    sha: str,
+    *,
+    name: str | None = None,
+    timeout: float | None = None,
+) -> None:
+    effective_timeout = resolve_git_timeout(timeout)
+    env = os.environ.copy()
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    prefix = f"plugin '{name}': " if name else ""
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=effective_timeout,
+            env=env,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise GitTimeoutError(
+            f"{prefix}timed out after {effective_timeout:g}s fetching {url} "
+            f"at {sha}: `{' '.join(cmd)}`"
+        ) from e
     if result.returncode != 0:
         raise RuntimeError(
-            f"failed to fetch {url} at {sha}: `{' '.join(cmd)}` exited "
+            f"{prefix}failed to fetch {url} at {sha}: `{' '.join(cmd)}` exited "
             f"{result.returncode}: {result.stderr.strip()}"
         )
 
 
-def fetch_at_sha(url: str, sha: str, dest: Path) -> None:
+def fetch_at_sha(
+    url: str,
+    sha: str,
+    dest: Path,
+    *,
+    name: str | None = None,
+    timeout: float | None = None,
+) -> None:
     """Shallow-fetch url at sha into dest and detach checkout."""
     if not SHA_RE.match(sha):
         raise RuntimeError(f"sha {sha!r} is not a 40-character lowercase hex commit")
-    run_git(["git", "init", "--quiet", "--", str(dest)], url, sha)
+    effective_timeout = resolve_git_timeout(timeout)
+    run_git(
+        ["git", "init", "--quiet", "--", str(dest)],
+        url,
+        sha,
+        name=name,
+        timeout=effective_timeout,
+    )
     fetch_cmd = [
         "git",
+        *GIT_REMOTE_CONFIG_ARGS,
         "-C",
         str(dest),
         "fetch",
@@ -617,9 +700,11 @@ def fetch_at_sha(url: str, sha: str, dest: Path) -> None:
     last_error: RuntimeError | None = None
     for attempt in range(FETCH_ATTEMPTS):
         try:
-            run_git(fetch_cmd, url, sha)
+            run_git(fetch_cmd, url, sha, name=name, timeout=effective_timeout)
             last_error = None
             break
+        except GitTimeoutError:
+            raise
         except RuntimeError as e:
             last_error = e
             if attempt < FETCH_ATTEMPTS - 1:
@@ -630,6 +715,8 @@ def fetch_at_sha(url: str, sha: str, dest: Path) -> None:
         ["git", "-C", str(dest), "checkout", "--quiet", "--detach", sha],
         url,
         sha,
+        name=name,
+        timeout=effective_timeout,
     )
 
 
@@ -653,8 +740,9 @@ def extract_at_sha(
     *,
     subdir: str | None = None,
     name: str = "<plugin>",
+    timeout: float | None = None,
 ) -> dict:
     """Fetch url@sha into dest and extract_plugin from the resolved root."""
-    fetch_at_sha(url, sha, dest)
+    fetch_at_sha(url, sha, dest, name=name, timeout=timeout)
     root = plugin_root_for_fetch(dest, subdir, name)
     return extract_plugin(root)

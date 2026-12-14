@@ -67,7 +67,7 @@ def resolve_source(
             dest = tmp_root / f"plugin-{idx}"
             subdir = source.get("path")
             subdir_s = subdir if isinstance(subdir, str) and subdir else None
-            plugin_catalog.fetch_at_sha(url, sha, dest)
+            plugin_catalog.fetch_at_sha(url, sha, dest, name=name)
             root = plugin_catalog.plugin_root_for_fetch(dest, subdir_s, name)
             return root, sha
         path = source.get("path")
