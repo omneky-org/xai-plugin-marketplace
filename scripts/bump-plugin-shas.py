@@ -69,18 +69,26 @@ def run(
     check: bool = True,
     capture: bool = True,
     env: dict[str, str] | None = None,
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
     merged = os.environ.copy()
     if env:
         merged.update(env)
-    result = subprocess.run(
-        cmd,
-        cwd=cwd or REPO_ROOT,
-        check=False,
-        capture_output=capture,
-        text=True,
-        env=merged,
-    )
+    try:
+        result = subprocess.run(
+            cmd,
+            cwd=cwd or REPO_ROOT,
+            check=False,
+            capture_output=capture,
+            text=True,
+            env=merged,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as e:
+        detail = f" after {timeout:g}s" if timeout is not None else ""
+        raise plugin_catalog.GitTimeoutError(
+            f"`{' '.join(cmd)}` timed out{detail}"
+        ) from e
     if check and result.returncode != 0:
         stderr = (result.stderr or "").strip()
         stdout = (result.stdout or "").strip()
@@ -124,8 +132,34 @@ def host_allowed(url: str) -> bool:
     return host in ALLOWED_HOSTS
 
 
-def ls_remote_head(url: str) -> str:
-    result = run(["git", "ls-remote", url, "HEAD"], check=True)
+def ls_remote_head(
+    url: str,
+    *,
+    name: str | None = None,
+    timeout: float | None = None,
+) -> str:
+    effective_timeout = plugin_catalog.resolve_git_timeout(timeout)
+    cmd = [
+        "git",
+        *plugin_catalog.git_remote_config_args(effective_timeout),
+        "ls-remote",
+        "--end-of-options",
+        url,
+        "HEAD",
+    ]
+    try:
+        result = run(
+            cmd,
+            check=True,
+            env={"GIT_TERMINAL_PROMPT": "0"},
+            timeout=effective_timeout,
+        )
+    except plugin_catalog.GitTimeoutError as e:
+        prefix = f"plugin '{name}': " if name else ""
+        raise plugin_catalog.GitTimeoutError(
+            f"{prefix}timed out after {effective_timeout:g}s running "
+            f"git ls-remote on {url}"
+        ) from e
     lines = [ln for ln in (result.stdout or "").splitlines() if ln.strip()]
     if not lines:
         raise RuntimeError(f"empty ls-remote for {url}")
@@ -137,9 +171,19 @@ def ls_remote_head(url: str) -> str:
 
 def remote_branch_exists(branch: str) -> bool:
     """True if origin has refs/heads/<branch>. Fails hard on git errors."""
+    effective_timeout = plugin_catalog.git_remote_timeout()
     result = run(
-        ["git", "ls-remote", "--heads", "origin", f"refs/heads/{branch}"],
+        [
+            "git",
+            *plugin_catalog.git_remote_config_args(effective_timeout),
+            "ls-remote",
+            "--heads",
+            "origin",
+            f"refs/heads/{branch}",
+        ],
         check=True,
+        env={"GIT_TERMINAL_PROMPT": "0"},
+        timeout=effective_timeout,
     )
     return bool((result.stdout or "").strip())
 
@@ -247,7 +291,19 @@ def ensure_clean_worktree() -> None:
 
 
 def origin_base(base_branch: str) -> str:
-    run(["git", "fetch", "origin", base_branch], check=True)
+    effective_timeout = plugin_catalog.git_remote_timeout()
+    run(
+        [
+            "git",
+            *plugin_catalog.git_remote_config_args(effective_timeout),
+            "fetch",
+            "origin",
+            base_branch,
+        ],
+        check=True,
+        env={"GIT_TERMINAL_PROMPT": "0"},
+        timeout=effective_timeout,
+    )
     result = run(["git", "rev-parse", f"origin/{base_branch}"], check=True)
     return (result.stdout or "").strip()
 
@@ -537,7 +593,7 @@ def discover_candidates(
             continue
 
         try:
-            new_sha = ls_remote_head(url)
+            new_sha = ls_remote_head(url, name=name)
         except Exception as e:  # noqa: BLE001
             skipped.append({"name": name, "reason": f"ls-remote failed: {e}"})
             continue
