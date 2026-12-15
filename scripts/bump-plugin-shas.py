@@ -141,7 +141,7 @@ def ls_remote_head(
     effective_timeout = plugin_catalog.resolve_git_timeout(timeout)
     cmd = [
         "git",
-        *plugin_catalog.GIT_REMOTE_CONFIG_ARGS,
+        *plugin_catalog.git_remote_config_args(effective_timeout),
         "ls-remote",
         "--end-of-options",
         url,
@@ -171,10 +171,11 @@ def ls_remote_head(
 
 def remote_branch_exists(branch: str) -> bool:
     """True if origin has refs/heads/<branch>. Fails hard on git errors."""
+    effective_timeout = plugin_catalog.git_remote_timeout()
     result = run(
         [
             "git",
-            *plugin_catalog.GIT_REMOTE_CONFIG_ARGS,
+            *plugin_catalog.git_remote_config_args(effective_timeout),
             "ls-remote",
             "--heads",
             "origin",
@@ -182,7 +183,7 @@ def remote_branch_exists(branch: str) -> bool:
         ],
         check=True,
         env={"GIT_TERMINAL_PROMPT": "0"},
-        timeout=plugin_catalog.git_remote_timeout(),
+        timeout=effective_timeout,
     )
     return bool((result.stdout or "").strip())
 
@@ -290,17 +291,18 @@ def ensure_clean_worktree() -> None:
 
 
 def origin_base(base_branch: str) -> str:
+    effective_timeout = plugin_catalog.git_remote_timeout()
     run(
         [
             "git",
-            *plugin_catalog.GIT_REMOTE_CONFIG_ARGS,
+            *plugin_catalog.git_remote_config_args(effective_timeout),
             "fetch",
             "origin",
             base_branch,
         ],
         check=True,
         env={"GIT_TERMINAL_PROMPT": "0"},
-        timeout=plugin_catalog.git_remote_timeout(),
+        timeout=effective_timeout,
     )
     result = run(["git", "rev-parse", f"origin/{base_branch}"], check=True)
     return (result.stdout or "").strip()

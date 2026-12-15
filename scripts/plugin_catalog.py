@@ -37,12 +37,7 @@ DEFAULT_GIT_REMOTE_TIMEOUT = 120
 GIT_REMOTE_TIMEOUT_ENV = "GIT_REMOTE_TIMEOUT_SECONDS"
 GIT_HTTP_LOW_SPEED_LIMIT = 1000
 GIT_HTTP_LOW_SPEED_TIME = 30
-GIT_REMOTE_CONFIG_ARGS = (
-    "-c",
-    f"http.lowSpeedLimit={GIT_HTTP_LOW_SPEED_LIMIT}",
-    "-c",
-    f"http.lowSpeedTime={GIT_HTTP_LOW_SPEED_TIME}",
-)
+GIT_HTTP_LOW_SPEED_TIME_ENV = "GIT_HTTP_LOW_SPEED_TIME_SECONDS"
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
@@ -103,6 +98,39 @@ def resolve_git_timeout(timeout: float | None = None) -> float:
     if timeout is None:
         return git_remote_timeout()
     return _validate_timeout(timeout, "timeout")
+
+
+def git_remote_config_args(timeout: float | None = None) -> tuple[str, ...]:
+    """Return git `-c` HTTP low-speed flags for a remote operation."""
+    effective_timeout = resolve_git_timeout(timeout)
+    raw = os.environ.get(GIT_HTTP_LOW_SPEED_TIME_ENV, "").strip()
+    if raw:
+        try:
+            low_speed_time = int(raw)
+        except ValueError as e:
+            raise RuntimeError(
+                f"{GIT_HTTP_LOW_SPEED_TIME_ENV} must be a non-negative integer "
+                f"number of seconds, got {raw!r}"
+            ) from e
+        if low_speed_time < 0:
+            raise RuntimeError(
+                f"{GIT_HTTP_LOW_SPEED_TIME_ENV} must be a non-negative integer "
+                f"number of seconds, got {raw!r}"
+            )
+    elif effective_timeout > DEFAULT_GIT_REMOTE_TIMEOUT:
+        low_speed_time = int(
+            effective_timeout * GIT_HTTP_LOW_SPEED_TIME / DEFAULT_GIT_REMOTE_TIMEOUT
+        )
+    else:
+        low_speed_time = GIT_HTTP_LOW_SPEED_TIME
+    if low_speed_time == 0:
+        return ()
+    return (
+        "-c",
+        f"http.lowSpeedLimit={GIT_HTTP_LOW_SPEED_LIMIT}",
+        "-c",
+        f"http.lowSpeedTime={low_speed_time}",
+    )
 
 
 def plugin_name_error(name) -> str | None:
@@ -686,7 +714,7 @@ def fetch_at_sha(
     )
     fetch_cmd = [
         "git",
-        *GIT_REMOTE_CONFIG_ARGS,
+        *git_remote_config_args(effective_timeout),
         "-C",
         str(dest),
         "fetch",

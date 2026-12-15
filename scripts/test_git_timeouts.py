@@ -63,6 +63,38 @@ class TimeoutConfigTest(unittest.TestCase):
                     ):
                         plugin_catalog.git_remote_timeout()
 
+    def test_low_speed_time_scales_with_higher_timeout_and_can_be_overridden(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(plugin_catalog.GIT_HTTP_LOW_SPEED_TIME_ENV, None)
+            self.assertEqual(
+                plugin_catalog.git_remote_config_args(120),
+                ("-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30"),
+            )
+            self.assertEqual(
+                plugin_catalog.git_remote_config_args(240),
+                ("-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"),
+            )
+        with mock.patch.dict(
+            os.environ, {plugin_catalog.GIT_HTTP_LOW_SPEED_TIME_ENV: "0"}
+        ):
+            self.assertEqual(plugin_catalog.git_remote_config_args(120), ())
+        with mock.patch.dict(
+            os.environ, {plugin_catalog.GIT_HTTP_LOW_SPEED_TIME_ENV: "90"}
+        ):
+            self.assertEqual(
+                plugin_catalog.git_remote_config_args(120),
+                ("-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=90"),
+            )
+        for bad in ("-1", "abc", "1.5"):
+            with self.subTest(bad=bad):
+                with mock.patch.dict(
+                    os.environ, {plugin_catalog.GIT_HTTP_LOW_SPEED_TIME_ENV: bad}
+                ):
+                    with self.assertRaisesRegex(
+                        RuntimeError, plugin_catalog.GIT_HTTP_LOW_SPEED_TIME_ENV
+                    ):
+                        plugin_catalog.git_remote_config_args(120)
+
 
 class FetchTimeoutTest(unittest.TestCase):
     def test_fetch_passes_timeout_and_low_speed_args(self) -> None:
