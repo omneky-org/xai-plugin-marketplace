@@ -67,9 +67,11 @@ def validate_entry(entry: dict, idx: int) -> list[str]:
     if not isinstance(source, dict):
         return errors
 
-    if source.get("source") != "url":
+    if source.get("source") != "url" and source.get("type") != "url":
         return errors
 
+    if not plugin_catalog.allowed_source_url(source.get("url")):
+        errors.append(f"plugin '{name}': expected an allowed HTTPS repository URL")
     sha = source.get("sha")
     if not sha:
         errors.append(
@@ -86,7 +88,7 @@ def validate_entry(entry: dict, idx: int) -> list[str]:
         )
         return errors
 
-    if not SHA_RE.match(sha):
+    if not SHA_RE.fullmatch(sha):
         errors.append(
             f"plugin '{name}': sha {sha!r} is not a 40-character lowercase "
             f"hex string. Use the full commit SHA — not a tag, branch, or "
@@ -130,10 +132,10 @@ def local_source_path(source) -> str | None:
     return None
 
 
-def hidden_files(rel_root: str) -> list[str]:
+def hidden_files(rel_root: str, *, check_text: bool = False) -> list[str]:
     """Tracked files under rel_root whose diffs GitHub collapses or hides."""
     files = subprocess.run(
-        ["git", "ls-files", "-z", "--", rel_root],
+        ["git", "--literal-pathspecs", "ls-files", "-z", "--", rel_root],
         capture_output=True,
         check=True,
     ).stdout
@@ -147,6 +149,23 @@ def hidden_files(rel_root: str) -> list[str]:
     ).stdout.decode("utf-8", "replace")
     fields = out.split("\0")
     hidden: set[str] = set()
+    if check_text:
+        for raw in files.rstrip(b"\0").split(b"\0"):
+            path = Path(raw.decode("utf-8", "surrogateescape"))
+            if path.is_symlink() or any(part.lower() in {
+                "node_modules", "vendor", "vendors", "third_party", "third-party",
+                "thirdparty", "bower_components", "deps", "vendored"
+            } for part in path.parts[:-1]):
+                hidden.add(str(path))
+                continue
+            try:
+                with path.open("r", encoding="utf-8") as stream:
+                    while chunk := stream.read(65536):
+                        if "\0" in chunk:
+                            hidden.add(str(path))
+                            break
+            except (UnicodeError, OSError):
+                hidden.add(str(path))
     for i in range(0, len(fields) - 2, 3):
         path, attr, value = fields[i : i + 3]
         if attr == "diff" and value == "unset":
@@ -162,7 +181,7 @@ def validate_local_source(entry: dict, idx: int) -> list[str]:
         return []
     name = entry.get("name") or f"<unnamed at index {idx}>"
     try:
-        hidden = hidden_files(rel)
+        hidden = hidden_files(rel, check_text=True)
     except subprocess.CalledProcessError as e:
         detail = (e.stderr or b"").decode("utf-8", "replace").strip()
         return [f"plugin '{name}': cannot inspect local source {rel!r}: {detail}"]
@@ -170,8 +189,8 @@ def validate_local_source(entry: dict, idx: int) -> list[str]:
         return []
     shown = ", ".join(hidden[:5]) + (" ..." if len(hidden) > 5 else "")
     return [
-        f"plugin '{name}': local source {rel!r} contains files marked "
-        f"{'/'.join(HIDING_ATTRS)} in .gitattributes, which hides them in PR "
+        f"plugin '{name}': local source {rel!r} contains files hidden by "
+        f"{'/'.join(HIDING_ATTRS)} in .gitattributes, vendored paths, links or unreadable text in PR "
         f"diffs: {shown}"
     ]
 
@@ -208,6 +227,13 @@ def validate_file(path: Path) -> list[str]:
     return errors
 
 
+def validate_review_files() -> list[str]:
+    """The catalog and the rules controlling its visibility need review too."""
+    paths = [*CATALOG_PATHS, Path(".grok-plugin/plugin-index.json"), Path(".gitattributes")]
+    return [f"{file}: review metadata hidden by Git attributes"
+            for path in paths for file in hidden_files(str(path))]
+
+
 def main() -> int:
     catalog_files = [p for p in CATALOG_PATHS if p.exists()]
     if not catalog_files:
@@ -218,7 +244,7 @@ def main() -> int:
         )
         return 1
 
-    all_errors: list[str] = []
+    all_errors = validate_review_files()
     for path in catalog_files:
         all_errors.extend(validate_file(path))
 

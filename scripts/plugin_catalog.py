@@ -60,6 +60,18 @@ class PluginExtractionError(RuntimeError):
     """A plugin file is present but cannot be indexed faithfully."""
 
 
+# Keep the accepted URL grammar identical for validation, indexing and SHA bumps.
+_SOURCE_URL = re.compile(
+    r"https://(?:github[.]com|gitlab[.]com|bitbucket[.]org)"
+    r"/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+"
+)
+
+
+def allowed_source_url(url: object) -> bool:
+    return (isinstance(url, str) and _SOURCE_URL.fullmatch(url) is not None
+            and all(part not in (".", "..") for part in url.split("/")[3:]))
+
+
 def plugin_name_error(name) -> str | None:
     """Return why `name` is not a valid catalog plugin name, or None if valid."""
     if not isinstance(name, str):
@@ -139,6 +151,8 @@ def clean_name(name: str) -> str:
             f"over {MAX_STRING_LEN} characters); names must survive "
             f"sanitizing unchanged"
         )
+    if not name.isascii():
+        raise PluginExtractionError(f"component name {ascii(name)} must be ASCII")
     return cleaned
 
 
@@ -381,16 +395,30 @@ def as_list(value) -> list:
     return [value]
 
 
+def check_component_path(root: Path, path: Path) -> None:
+    """Check the original path before resolution, including broken links."""
+    if not path.is_relative_to(root) or ".." in path.relative_to(root).parts:
+        raise PluginExtractionError(f"{path}: component outside plugin root")
+    current = root
+    for part in path.relative_to(root).parts:
+        current /= part
+        if current.is_symlink():
+            raise PluginExtractionError(f"{current}: symlink in component path")
+
+
 def scan_skills(root: Path, manifest: dict) -> list[dict]:
     skill_dirs: dict[Path, str] = {}
     for base in [root / "skills"]:
+        check_component_path(root, base)
         if base.is_dir():
             for child in sorted(base.iterdir()):
                 skill_md = child / "SKILL.md"
+                check_component_path(root, skill_md)
                 if skill_md.is_file() and contained(skill_md, root):
                     skill_dirs[child.resolve()] = child.name
     for entry in as_list(manifest.get("skills")):
         if isinstance(entry, str):
+            check_component_path(root, root / entry / "SKILL.md")
             candidate = resolve_inside(root, entry)
             if (
                 candidate
@@ -410,12 +438,16 @@ def scan_markdown_dir(
 ) -> list[dict]:
     files: dict[Path, str] = {}
     base = root / dirname
+    check_component_path(root, base)
     if base.is_dir():
-        for path in sorted(base.rglob("*.md")):
-            if path.is_file() and contained(path, root):
+        for path in sorted(base.rglob("*")):
+            if path.is_symlink():
+                raise PluginExtractionError(f"{path}: symlink in component path")
+            if path.suffix == ".md" and path.is_file() and contained(path, root):
                 files[path.resolve()] = path.stem
     for entry in as_list(manifest.get(manifest_key)):
         if isinstance(entry, str):
+            check_component_path(root, root / entry)
             candidate = resolve_inside(root, entry)
             if candidate and candidate.is_file() and candidate.suffix == ".md":
                 files.setdefault(candidate, candidate.stem)
@@ -599,7 +631,9 @@ def run_git(cmd: list[str], url: str, sha: str) -> None:
 
 def fetch_at_sha(url: str, sha: str, dest: Path) -> None:
     """Shallow-fetch url at sha into dest and detach checkout."""
-    if not SHA_RE.match(sha):
+    if not allowed_source_url(url):
+        raise PluginExtractionError("unsupported plugin source URL")
+    if not SHA_RE.fullmatch(sha):
         raise RuntimeError(f"sha {sha!r} is not a 40-character lowercase hex commit")
     run_git(["git", "init", "--quiet", "--", str(dest)], url, sha)
     fetch_cmd = [

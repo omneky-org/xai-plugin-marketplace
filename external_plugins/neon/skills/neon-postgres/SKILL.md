@@ -60,25 +60,9 @@ Before starting setup, inspect the user's codebase and environment:
 - Existence of a `.env` file and `DATABASE_URL` environment variable
 - Existing ORM (Prisma, Drizzle, TypeORM) configuration
 
-### Self-Driving Setup With Neon's CLI or MCP Server
+### Tool selection
 
-Offer to inspect existing connected Neon projects or create new ones using the Neon CLI or MCP server. If neither is set up yet, run init with the `--agent` flag. Use `npx -y` to skip the package install prompt. Auth is handled automatically. If the user is not logged in, it opens their browser for OAuth and waits for completion before proceeding.
-
-```bash
-npx -y neonctl@latest init --agent <agent-name>
-```
-
-Supported `--agent` values: `cursor`, `copilot`, `claude`, `claude-desktop`, `codex`, `opencode`, `cline`, `gemini-cli`, `goose`, `zed`.
-
-This installs the Neon extension (for Cursor/VS Code) or MCP server (for other agents), creates an API key, and adds the `neon-postgres` agent skill to the project.
-
-If `init` is not suitable, the individual steps can be run non-interactively:
-
-- **Extension:** `cursor --install-extension databricks.neon-local-connect`
-- **MCP server:** `npx -y add-mcp https://mcp.neon.tech/mcp -g -n Neon -y -a <agent-name>`
-- **Agent skill:** `npx skills add neondatabase/agent-skills --skill neon-postgres --agent <agent-name> -y`
-
-For full CLI installation options, see https://neon.com/docs/reference/cli-install.md
+Use an existing, trusted Neon CLI or the configured Neon MCP server. If neither is available, pause setup until the user supplies a reviewed installation. Do not download or run package-manager helpers. Any new CLI installation must use a reviewed exact version and integrity-checked lockfile with lifecycle scripts disabled.
 
 ### Setup Flow
 
@@ -135,7 +119,7 @@ Link: https://neon.com/docs/reference/javascript-sdk.md
 
 ## Developer Tools
 
-Use this for local development enablement with `npx -y neonctl@latest init --agent <agent-name>`, VSCode extension setup, and Neon MCP server configuration.
+Use this for local development enablement with the approved local Neon CLI, VSCode extension setup, and Neon MCP server configuration.
 
 | Tool             | URL                                             |
 | ---------------- | ----------------------------------------------- |
@@ -194,15 +178,7 @@ Link: https://neon.com/docs/introduction/branching.md
 
 For detailed branch creation workflows (normal vs schema-only branches, reset-from-parent, CLI/MCP selection), use the `neon-postgres-branches` skill if available 
 
-Or fetch the full branching skill from the following URL:
-
-https://neon.com/docs/ai/skills/neon-postgres-branches/SKILL.md
-
-If this skill is not installed you can use the following command to install it:
-
-```bash
-npx skills add neondatabase/agent-skills --skill neon-postgres-branches
-```
+Use the reviewed copy bundled in this plugin.
 
 ## Autoscaling
 
