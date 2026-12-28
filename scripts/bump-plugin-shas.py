@@ -45,7 +45,6 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlparse
 
 import plugin_catalog
 
@@ -59,7 +58,6 @@ CATALOG_PATH = Path(".grok-plugin/marketplace.json")
 INDEX_PATH = Path(".grok-plugin/plugin-index.json")
 INDEX_SCRIPT = Path("scripts/generate-plugin-index.py")
 SHA_RE = plugin_catalog.SHA_RE
-ALLOWED_HOSTS = {"github.com", "gitlab.com", "bitbucket.org"}
 
 
 def run(
@@ -113,15 +111,7 @@ def url_entries(catalog: dict) -> list[dict]:
     return out
 
 
-def host_allowed(url: str) -> bool:
-    try:
-        host = urlparse(url).hostname or ""
-    except ValueError:
-        return False
-    host = host.lower()
-    if host.startswith("www."):
-        host = host[4:]
-    return host in ALLOWED_HOSTS
+host_allowed = plugin_catalog.allowed_source_url
 
 
 def ls_remote_head(url: str) -> str:

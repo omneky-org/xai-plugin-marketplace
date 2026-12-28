@@ -334,7 +334,7 @@ class CleanTest(PluginDir):
                 (self.root / ".mcp.json").unlink()
 
     def test_valid_component_names_unchanged_by_invariant(self) -> None:
-        for name in ["my skill", "deploy", "a" * MAX_STRING_LEN, "日本語", "مرحبا بالعالم"]:
+        for name in ["my skill", "deploy", "a" * MAX_STRING_LEN]:
             self.assertEqual(plugin_catalog.make_item(name), {"name": name})
 
     def test_plain_space_in_component_name_still_allowed(self) -> None:
@@ -356,9 +356,25 @@ class CleanTest(PluginDir):
         self.write(".mcp.json", {"mcpServers": {"\uff56ercel": {"url": "https://x"}}})
         self.assertFails(r"is not NFKC-normalized")
 
-    def test_ordinary_unicode_component_name_allowed(self) -> None:
+    def test_component_identifiers_must_be_ascii(self) -> None:
         self.write("skills/s/SKILL.md", "---\nname: 日本語\n---\n")
-        self.assertEqual(self.components()["skills"], [{"name": "日本語"}])
+        self.assertFails("must be ASCII")
+        self.write("skills/s/SKILL.md", "---\nname: vеrcel\n---\n")
+        self.assertFails("must be ASCII")
+
+    def test_component_links_are_never_omitted(self):
+        for relative in ("skills/s/SKILL.md", "commands/sub/c.md", "agents/a.md", "commands/subdir"):
+            with self.subTest(path=relative):
+                path = self.root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.symlink_to("missing")
+                self.assertFails("symlink")
+                path.unlink()
+
+    def test_manifest_component_links_are_rejected(self):
+        self.write(".grok-plugin/plugin.json", {"skills": ["alternate"]})
+        (self.root / "alternate").symlink_to("missing")
+        self.assertFails("symlink")
 
 
 BAD_NAMES = [

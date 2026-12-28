@@ -50,9 +50,9 @@ def resolve_source(
         if source.get("source") == "url" or source.get("type") == "url":
             url = source.get("url")
             sha = source.get("sha")
-            if not isinstance(url, str) or not url.startswith("https://"):
+            if not plugin_catalog.allowed_source_url(url):
                 raise RuntimeError(
-                    f"plugin '{name}': url source must be an https:// url, got {url!r}"
+                    f"plugin '{name}': expected an allowed HTTPS repository URL"
                 )
             if not sha:
                 raise RuntimeError(

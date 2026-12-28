@@ -207,6 +207,21 @@ class StrictCatalogJsonTest(unittest.TestCase):
             self.assertNotIn("json.loads(", text, script)
 
 
+class SourceUrlTest(unittest.TestCase):
+    def test_both_url_forms_require_a_reviewable_origin(self):
+        for key in ("source", "type"):
+            for host in ("github.com", "gitlab.com", "bitbucket.org"):
+                source = {key: "url", "url": f"https://{host}/org/sub/repo.git", "sha": SHA}
+                self.assertFalse(validate_catalog.validate_entry({"name": "p", "source": source}, 0))
+            for url in (None, "https://xn--example.org/a/b", "https://gіthub.com/a/b",
+                        "https://github.com/a/b\u202e", "https://github.com@other.org/a/b",
+                        "https://github.com/a/../b", "http://github.com/a/b"):
+                source = {key: "url", "url": url, "sha": SHA}
+                self.assertTrue(validate_catalog.validate_entry({"name": "p", "source": source}, 0))
+                with self.assertRaises(plugin_catalog.PluginExtractionError):
+                    plugin_catalog.fetch_at_sha(url, SHA, Path("unused"))
+
+
 class HiddenLocalSourceTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -256,6 +271,25 @@ class HiddenLocalSourceTest(unittest.TestCase):
                     errors = self.errors(source)
                     self.assertEqual(len(errors), 1)
                     self.assertIn(f"{d}/hooks/hooks.json", errors[0])
+
+    def test_review_files_cannot_hide_themselves(self):
+        self.add(".grok-plugin/marketplace.json", "{}")
+        self.add(".grok-plugin/plugin-index.json", "{}")
+        self.add(".gitattributes", ".grok-plugin/*.json linguist-generated\n.gitattributes -diff\n")
+        self.assertEqual(len(validate_catalog.validate_review_files()), 3)
+
+    def test_neon_setup_uses_installed_tools(self):
+        for skill in (SCRIPTS.parent / "external_plugins/neon/skills").glob("*/SKILL.md"):
+            self.assertNotRegex(skill.read_text(), r"\b(npx|bunx)\b|@latest|next_command_template")
+
+    def test_local_text_and_directory_rules(self):
+        for name in ("vendor", "node_modules", "third_party"):
+            self.add(f"plugins/{name}/p/SKILL.md", "visible")
+            self.assertIn(name, self.errors(f"./plugins/{name}/p")[0])
+        for contents in (b"hello\0world", b"\xff"):
+            self.add("plugins/local/file", "ok")
+            Path("plugins/local/file").write_bytes(contents)
+            self.assertIn("plugins/local/file", self.errors("./plugins/local")[0])
 
     def test_nested_gitattributes_in_plugin_rejected(self) -> None:
         self.add("plugins/p/.gitattributes", "hooks/** linguist-generated\n")
