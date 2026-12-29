@@ -183,7 +183,10 @@ def validate_local_source(entry: dict, idx: int) -> list[str]:
         return []
     name = entry.get("name") or f"<unnamed at index {idx}>"
     try:
-        plugin_catalog.check_component_path(Path("."), Path(rel), kind="local source")
+        if Path(rel).is_absolute():
+            raise plugin_catalog.PluginExtractionError("local source must be relative")
+        root = Path.cwd()
+        plugin_catalog.check_component_path(root, root / rel, kind="local source")
         hidden = hidden_files(rel, check_text=True)
     except plugin_catalog.PluginExtractionError as e:
         return [f"plugin '{name}': cannot inspect local source {rel!r}: {e}"]
@@ -236,9 +239,10 @@ def validate_review_files() -> list[str]:
     """The catalog and the rules controlling its visibility need review too."""
     paths = [*CATALOG_PATHS, Path(".grok-plugin/plugin-index.json"), Path(".gitattributes")]
     # Inspect lexical paths before Git reads attributes or we load any JSON.
+    root = Path.cwd()
     for path in paths:
         try:
-            plugin_catalog.check_component_path(Path("."), path, kind="review metadata")
+            plugin_catalog.check_component_path(root, root / path, kind="review metadata")
         except plugin_catalog.PluginExtractionError as e:
             return [str(e)]
     return [f"{file}: review metadata hidden by Git attributes"

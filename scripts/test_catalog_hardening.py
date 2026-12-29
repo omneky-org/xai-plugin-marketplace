@@ -278,6 +278,13 @@ class HiddenLocalSourceTest(unittest.TestCase):
         self.add(".gitattributes", ".grok-plugin/*.json linguist-generated\n.gitattributes -diff\n")
         self.assertEqual(len(validate_catalog.validate_review_files()), 3)
 
+    def test_repository_paths_are_relative_to_the_current_checkout(self):
+        self.add(".grok-plugin/marketplace.json", "{}")
+        self.add("plugins/p/SKILL.md", "visible")
+        self.assertEqual(validate_catalog.validate_review_files(), [])
+        self.assertEqual(self.errors("./plugins/p"), [])
+        self.assertIn("must be relative", self.errors(str(self.repo / "plugins/p"))[0])
+
     def test_review_metadata_rejects_links_including_missing_targets(self):
         self.add("reviewed.json", "{}")
         for rel in (*validate_catalog.CATALOG_PATHS,
