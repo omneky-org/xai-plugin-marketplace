@@ -433,8 +433,8 @@ class CatalogNameTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "marketplace.json"
             path.write_text(json.dumps({"plugins": [
-                {"name": "stripe", "source": "./a"},
-                {"name": "vercel", "source": "./b"},
+                url_entry("stripe"),
+                url_entry("vercel"),
                 {"name": "stripe", "source": {"source": "url", "url": "https://github.com/e/v", "sha": "b" * 40}},
             ]}))
             errors = validate_catalog.validate_file(path)
@@ -459,6 +459,23 @@ class GenerateIndexTest(unittest.TestCase):
     def test_ok(self) -> None:
         self.catalog([{"name": "a", "source": "./plugins/a"}])
         self.assertEqual(generate_index.generate(self.repo)["plugins"], {"a": {"components": {}}})
+
+    def test_linked_metadata_rejected_before_generation(self) -> None:
+        self.catalog([])
+        for name in ("plugin-index.json", "marketplace.json"):
+            path = self.repo / ".grok-plugin" / name
+            with self.subTest(name=name):
+                path.unlink(missing_ok=True)
+                path.symlink_to("missing")
+                with self.assertRaisesRegex(RuntimeError, "symlink in review metadata"):
+                    generate_index.generate(self.repo)
+                path.unlink()
+
+    def test_linked_local_parent_rejected_before_resolution(self) -> None:
+        (self.repo / "alias").symlink_to("plugins", target_is_directory=True)
+        self.catalog([{"name": "a", "source": "./alias/a"}])
+        with self.assertRaisesRegex(RuntimeError, "symlink in local source"):
+            generate_index.generate(self.repo)
 
     def test_oversized_mcp_fails_generation(self) -> None:
         (self.repo / "plugins/a/.mcp.json").write_bytes(padded_json(MCP, MAX_JSON_BYTES + 1))

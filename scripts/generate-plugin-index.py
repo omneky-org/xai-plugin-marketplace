@@ -30,6 +30,7 @@ CATALOG_PATH = Path(".grok-plugin/marketplace.json")
 
 
 def resolve_local(repo_root: Path, path: str, name: str) -> Path:
+    plugin_catalog.check_component_path(repo_root, repo_root / path, kind="local source")
     resolved = plugin_catalog.resolve_inside(repo_root, path)
     if resolved is None:
         raise RuntimeError(
@@ -77,6 +78,8 @@ def resolve_source(
 
 
 def generate(repo_root: Path) -> dict:
+    for path in (CATALOG_PATH, INDEX_PATH):
+        plugin_catalog.check_component_path(repo_root, repo_root / path, kind="review metadata")
     catalog = plugin_catalog.load_catalog_file(repo_root / CATALOG_PATH)
     plugins_out: dict[str, dict] = {}
     with tempfile.TemporaryDirectory(prefix="plugin-index-") as tmp:
