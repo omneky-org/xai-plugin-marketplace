@@ -278,6 +278,39 @@ class HiddenLocalSourceTest(unittest.TestCase):
         self.add(".gitattributes", ".grok-plugin/*.json linguist-generated\n.gitattributes -diff\n")
         self.assertEqual(len(validate_catalog.validate_review_files()), 3)
 
+    def test_review_metadata_rejects_links_including_missing_targets(self):
+        self.add("reviewed.json", "{}")
+        for rel in (*validate_catalog.CATALOG_PATHS,
+                    Path(".grok-plugin/plugin-index.json"), Path(".gitattributes")):
+            rel.parent.mkdir(exist_ok=True)
+            for target in ("reviewed.json", "missing"):
+                with self.subTest(path=rel, target=target):
+                    rel.symlink_to(self.repo / target)
+                    self.assertIn("symlink", validate_catalog.validate_review_files()[0])
+                    rel.unlink()
+        self.assertEqual(validate_catalog.validate_review_files(), [])
+
+    def test_review_metadata_rejects_linked_directory(self):
+        self.add("actual/marketplace.json", "{}")
+        Path(".grok-plugin").symlink_to("actual", target_is_directory=True)
+        self.assertIn("symlink", validate_catalog.validate_review_files()[0])
+
+    def test_local_source_requires_tracked_files(self):
+        Path("empty").mkdir()
+        Path("untracked").mkdir()
+        Path("untracked/SKILL.md").write_text("local only")
+        for rel in ("empty", "untracked", "missing"):
+            with self.subTest(source=rel):
+                self.assertIn("no tracked files", self.errors(f"./{rel}")[0])
+
+    def test_local_source_rejects_linked_root_and_parent(self):
+        self.add("plugins/p/SKILL.md", "visible")
+        Path("alias").symlink_to("plugins", target_is_directory=True)
+        subprocess.run(["git", "add", "alias"], check=True)
+        for source in ("./alias", {"type": "local", "path": "./alias/p"}):
+            with self.subTest(source=source):
+                self.assertIn("symlink", self.errors(source)[0])
+
     def test_neon_setup_uses_installed_tools(self):
         for skill in (SCRIPTS.parent / "external_plugins/neon/skills").glob("*/SKILL.md"):
             self.assertNotRegex(skill.read_text(), r"\b(npx|bunx)\b|@latest|next_command_template")

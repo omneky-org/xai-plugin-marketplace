@@ -140,6 +140,8 @@ def hidden_files(rel_root: str, *, check_text: bool = False) -> list[str]:
         check=True,
     ).stdout
     if not files:
+        if check_text:
+            raise plugin_catalog.PluginExtractionError("no tracked files under local source")
         return []
     out = subprocess.run(
         ["git", "check-attr", "-z", "--stdin", *HIDING_ATTRS],
@@ -181,7 +183,10 @@ def validate_local_source(entry: dict, idx: int) -> list[str]:
         return []
     name = entry.get("name") or f"<unnamed at index {idx}>"
     try:
+        plugin_catalog.check_component_path(Path("."), Path(rel), kind="local source")
         hidden = hidden_files(rel, check_text=True)
+    except plugin_catalog.PluginExtractionError as e:
+        return [f"plugin '{name}': cannot inspect local source {rel!r}: {e}"]
     except subprocess.CalledProcessError as e:
         detail = (e.stderr or b"").decode("utf-8", "replace").strip()
         return [f"plugin '{name}': cannot inspect local source {rel!r}: {detail}"]
@@ -230,13 +235,20 @@ def validate_file(path: Path) -> list[str]:
 def validate_review_files() -> list[str]:
     """The catalog and the rules controlling its visibility need review too."""
     paths = [*CATALOG_PATHS, Path(".grok-plugin/plugin-index.json"), Path(".gitattributes")]
+    # Inspect lexical paths before Git reads attributes or we load any JSON.
+    for path in paths:
+        try:
+            plugin_catalog.check_component_path(Path("."), path, kind="review metadata")
+        except plugin_catalog.PluginExtractionError as e:
+            return [str(e)]
     return [f"{file}: review metadata hidden by Git attributes"
             for path in paths for file in hidden_files(str(path))]
 
 
 def main() -> int:
-    catalog_files = [p for p in CATALOG_PATHS if p.exists()]
-    if not catalog_files:
+    all_errors = validate_review_files()
+    catalog_files = [] if all_errors else [p for p in CATALOG_PATHS if p.exists()]
+    if not catalog_files and not all_errors:
         print(
             "ERROR: no catalog file found. Expected one of: "
             + ", ".join(str(p) for p in CATALOG_PATHS),
@@ -244,7 +256,6 @@ def main() -> int:
         )
         return 1
 
-    all_errors = validate_review_files()
     for path in catalog_files:
         all_errors.extend(validate_file(path))
 

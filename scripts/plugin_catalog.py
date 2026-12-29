@@ -395,15 +395,15 @@ def as_list(value) -> list:
     return [value]
 
 
-def check_component_path(root: Path, path: Path) -> None:
+def check_component_path(root: Path, path: Path, *, kind: str = "component") -> None:
     """Check the original path before resolution, including broken links."""
     if not path.is_relative_to(root) or ".." in path.relative_to(root).parts:
-        raise PluginExtractionError(f"{path}: component outside plugin root")
+        raise PluginExtractionError(f"{path}: {kind} outside plugin root")
     current = root
     for part in path.relative_to(root).parts:
         current /= part
         if current.is_symlink():
-            raise PluginExtractionError(f"{current}: symlink in component path")
+            raise PluginExtractionError(f"{current}: symlink in {kind} path")
 
 
 def scan_skills(root: Path, manifest: dict) -> list[dict]:
